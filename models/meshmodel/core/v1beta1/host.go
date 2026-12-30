@@ -200,8 +200,8 @@ func (gh GitHub) HandleDependents(comp component.ComponentDefinition, kc *kubern
 	}
 
 	fallbackNS := "default"
-	if comp.Model != nil && isValidDNS1123Label(comp.Model.Name) {
-		fallbackNS = comp.Model.Name
+	if comp.Model != nil {
+		fallbackNS = fallbackNamespaceForModel(comp.Model.Name)
 	}
 	cfg := kubernetes.ApplyHelmChartConfig{
 		URL:                chartURL,

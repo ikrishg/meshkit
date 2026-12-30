@@ -286,6 +286,27 @@ func TestResolveNamespace(t *testing.T) {
 	}
 }
 
+func TestFallbackNamespaceForModel(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "dotted CRD group", in: "monitor.azure.com", want: "monitor-azure-com"},
+		{name: "already valid label", in: "azure-service-operator", want: "azure-service-operator"},
+		{name: "uppercase and underscores", in: "Azure_Service_Operator", want: "azure-service-operator"},
+		{name: "empty falls back to default", in: "", want: "default"},
+		{name: "only separators fall back to default", in: "...", want: "default"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fallbackNamespaceForModel(tt.in); got != tt.want {
+				t.Fatalf("fallbackNamespaceForModel(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestClassifyGitHubChartURL(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1075,7 +1096,7 @@ func TestGitHubHandleDependents(t *testing.T) {
 			t.Fatalf("namespace = %q, want %q", capturedCfg.Namespace, "default")
 		}
 
-		// 4. Uppercase model name falls back to default
+		// 4. Uppercase model name is sanitized to a lowercase label
 		comp4 := component.ComponentDefinition{
 			DisplayName: "WasmPlugin",
 			Metadata: component.ComponentDefinition_Metadata{
@@ -1091,11 +1112,11 @@ func TestGitHubHandleDependents(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected nil error, got %v", err)
 		}
-		if capturedCfg.Namespace != "default" {
-			t.Fatalf("namespace = %q, want %q", capturedCfg.Namespace, "default")
+		if capturedCfg.Namespace != "uppercase-model" {
+			t.Fatalf("namespace = %q, want %q", capturedCfg.Namespace, "uppercase-model")
 		}
 
-		// 5. Model name containing underscores falls back to default
+		// 5. Model name containing underscores is sanitized to hyphens
 		comp5 := component.ComponentDefinition{
 			DisplayName: "WasmPlugin",
 			Metadata: component.ComponentDefinition_Metadata{
@@ -1111,8 +1132,8 @@ func TestGitHubHandleDependents(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected nil error, got %v", err)
 		}
-		if capturedCfg.Namespace != "default" {
-			t.Fatalf("namespace = %q, want %q", capturedCfg.Namespace, "default")
+		if capturedCfg.Namespace != "model-with-underscores" {
+			t.Fatalf("namespace = %q, want %q", capturedCfg.Namespace, "model-with-underscores")
 		}
 
 		// 6. Empty model name falls back to default
