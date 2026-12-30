@@ -17,6 +17,7 @@ import (
 
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/generators/models"
+	_model "github.com/meshery/schemas/models/v1beta1/model"
 	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	log "github.com/sirupsen/logrus"
@@ -783,4 +784,69 @@ func TestGenerateComponentsFromPkgPreservesGeneratedModelIdentity(t *testing.T) 
 	assert.Equal(t, "monitor.azure.com", comp.Model.Name)
 	assert.Equal(t, "Monitor Azure", comp.Model.DisplayName)
 	assert.Equal(t, "v2.14.0", comp.Model.Model.Version)
+}
+
+func TestInvokeGenerationPreservesCSVModelIdentityForSpreadsheetUpdate(t *testing.T) {
+	previousLog, previousLogError, previousGenerator := Log, LogError, newGenerator
+	previousRegistrants := RegistrantToModelsMap
+	previousCompBatchSize, previousModelBatchSize := compBatchSize, modelBatchSize
+	Log = SetupLogger("csv-group-spreadsheet-test", false, io.Discard)
+	LogError = Log
+	newGenerator = func(string, string, string) (models.PackageManager, error) {
+		return fakePackageManager{pkg: fakePackage{
+			kinds: []string{"Widget"},
+			model: &modelv1beta2.ModelDefinition{
+				Name:        "monitor.azure.com",
+				DisplayName: "Monitor Azure",
+			},
+		}}, nil
+	}
+	RegistrantToModelsMap = map[string]map[string]bool{"github": {"fake": true}}
+	t.Cleanup(func() {
+		Log, LogError, newGenerator = previousLog, previousLogError, previousGenerator
+		RegistrantToModelsMap = previousRegistrants
+		compBatchSize, modelBatchSize = previousCompBatchSize, previousModelBatchSize
+	})
+
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+	modelsCSV := ",,,,,\n" +
+		"registrant,modelDisplayName,model,sourceURL,publishToRegistry,group\n" +
+		"github,,fake,https://example.invalid/fake,true,monitor.azure.com\n"
+	componentsCSV := ",,,,\n" +
+		"registrant,model,component,schema,capabilities\n" +
+		"github,fake,Widget,{},[]\n"
+	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Models.csv"), []byte(modelsCSV), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Components.csv"), []byte(componentsCSV), 0o600))
+
+	modelCSV, componentCSV, relationshipCSV, err := GetCsv(inputDir)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	err = InvokeGenerationFromSheetWithOptions(
+		&wg, outputDir, 0, 0, "", "fake", modelCSV, componentCSV, "",
+		relationshipCSV, 0, nil, DefaultGenerationOptions(),
+	)
+	require.NoError(t, err)
+
+	modelDefData, err := os.ReadFile(filepath.Join(outputDir, "monitor.azure.com", "v1.0.0", "v1.0.0", "model.json"))
+	require.NoError(t, err)
+	var modelDef _model.ModelDefinition
+	require.NoError(t, encoding.Unmarshal(modelDefData, &modelDef))
+	assert.Equal(t, "monitor.azure.com", modelDef.Name)
+	assert.Equal(t, "Monitor Azure", modelDef.DisplayName)
+	assert.NoDirExists(t, filepath.Join(outputDir, "fake"))
+
+	compData, err := os.ReadFile(filepath.Join(outputDir, "monitor.azure.com", "v1.0.0", "v1.0.0", "components", "Widget.json"))
+	require.NoError(t, err)
+	var comp component.ComponentDefinition
+	require.NoError(t, encoding.Unmarshal(compData, &comp))
+	require.NotNil(t, comp.Model)
+	assert.Equal(t, "monitor.azure.com", comp.Model.Name)
+	assert.Equal(t, "Monitor Azure", comp.Model.DisplayName)
+
+	updatedComponentsCSV, err := os.ReadFile(filepath.Join(inputDir, "Components.csv"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(updatedComponentsCSV), "Widget"),
+		"spreadsheet update must key components by the original CSV model name, not the CRD group")
 }
