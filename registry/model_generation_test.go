@@ -816,8 +816,12 @@ func TestInvokeGenerationPreservesCSVModelIdentityForSpreadsheetUpdate(t *testin
 	componentsCSV := ",,,,\n" +
 		"registrant,model,component,schema,capabilities\n" +
 		"github,fake,Widget,{},[]\n"
+	relationshipsCSV := ",,,,,,,\n" +
+		"Model,Version,kind,type,status,subType,PublishToRegistry,filename\n" +
+		"fake,*,edge,binding,approved,firewall,true,edge-binding-firewall.json\n"
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Models.csv"), []byte(modelsCSV), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Components.csv"), []byte(componentsCSV), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Relationships.csv"), []byte(relationshipsCSV), 0o600))
 
 	modelCSV, componentCSV, relationshipCSV, err := GetCsv(inputDir)
 	require.NoError(t, err)
@@ -849,4 +853,46 @@ func TestInvokeGenerationPreservesCSVModelIdentityForSpreadsheetUpdate(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(updatedComponentsCSV), "Widget"),
 		"spreadsheet update must key components by the original CSV model name, not the CRD group")
+
+	relationshipData, err := os.ReadFile(filepath.Join(outputDir, "monitor.azure.com", "v1.0.0", "v1.0.0", "relationships", "edge-binding-firewall.json"))
+	require.NoError(t, err, "relationship must be written under the generated group model directory")
+	var relationshipDoc map[string]any
+	require.NoError(t, encoding.Unmarshal(relationshipData, &relationshipDoc))
+	modelRef, ok := relationshipDoc["model"].(map[string]any)
+	require.True(t, ok, "relationship document has no model reference: %s", relationshipData)
+	assert.Equal(t, "monitor.azure.com", modelRef["name"])
+}
+
+func TestGenerateComponentsFromPkgKeepsCSVIdentityWhenGroupNotAdopted(t *testing.T) {
+	previousLog, previousLogError := Log, LogError
+	Log = SetupLogger("csv-group-rejected-test", false, io.Discard)
+	LogError = Log
+	t.Cleanup(func() { Log, LogError = previousLog, previousLogError })
+
+	dir := t.TempDir()
+	row := ModelCSV{
+		Registrant:        "github",
+		ModelDisplayName:  "Azure Service Operator",
+		Model:             "azure-service-operator",
+		PublishToRegistry: "true",
+	}
+	modelDef := row.CreateModelDefinition("v2.14.0", "v1.0.0")
+	pkg := fakePackage{
+		kinds: []string{"StorageAccount"},
+		model: &modelv1beta2.ModelDefinition{
+			Name:        "monitor.azure.com",
+			DisplayName: "Monitor Azure",
+		},
+	}
+
+	_, _, err := GenerateComponentsFromPkg(pkg, dir, "v1.0.0", modelDef, "")
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(filepath.Join(dir, "StorageAccount.json"))
+	require.NoError(t, err)
+	var comp component.ComponentDefinition
+	require.NoError(t, encoding.Unmarshal(data, &comp))
+	require.NotNil(t, comp.Model)
+	assert.Equal(t, "azure-service-operator", comp.Model.Name)
+	assert.Equal(t, "Azure Service Operator", comp.Model.DisplayName)
 }

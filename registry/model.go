@@ -679,6 +679,8 @@ func GenerateComponentsFromPkg(pkg models.Package, compDirPath string, defVersio
 		return 0, 0, err
 	}
 	lengthOfComps := len(comps)
+	groupModelName, _ := generatedGroupModelIdentity(comps, groupFilter)
+	adoptGroupIdentity := groupModelName != ""
 	for _, comp := range comps {
 		comp.Version = defVersion
 		if modelDef.Metadata == nil {
@@ -690,7 +692,10 @@ func GenerateComponentsFromPkg(pkg models.Package, compDirPath string, defVersio
 		if comp.Model != nil && comp.Model.Metadata != nil && comp.Model.Metadata.AdditionalProperties != nil {
 			modelDef.Metadata.AdditionalProperties["source_uri"] = comp.Model.Metadata.AdditionalProperties["source_uri"]
 		}
-		candidateModelDef := withGeneratedModelIdentity(modelDef, comp.Model)
+		candidateModelDef := modelDef
+		if adoptGroupIdentity {
+			candidateModelDef = withGeneratedModelIdentity(modelDef, comp.Model)
+		}
 		comp.Model = meshmodel.ModelDefinitionToV1beta2(candidateModelDef)
 
 		AssignDefaultsForCompDefs(&comp, &candidateModelDef)
@@ -945,6 +950,11 @@ func InvokeGenerationFromSheetWithOptions(wg *sync.WaitGroup, path string, model
 	totalModelsToProcess := len(modelsToProcess)
 	progressTracker = NewProgressTracker(totalModelsToProcess)
 
+	// Original CSV model name -> generated group model name, recorded by
+	// the model workers so relationship processing can follow a rename.
+	var modelRenamesMu sync.Mutex
+	generatedModelRenames := make(map[string]string)
+
 	Log.Info(fmt.Sprintf("Starting generation for %d models (per-model timeout: %v)", totalModelsToProcess, opts.ModelTimeout))
 
 	// Iterate models from the spreadsheet
@@ -1053,10 +1063,15 @@ func InvokeGenerationFromSheetWithOptions(wg *sync.WaitGroup, path string, model
 				// which looks components up by the sheet's model name.
 				modelForWrite := model
 				modelName := model.Model
-				if groupModelName, groupDisplayName := generatedGroupModelIdentity(comps, model.Group); groupModelName != "" {
+				groupModelName, groupDisplayName := generatedGroupModelIdentity(comps, model.Group)
+				adoptGroupIdentity := groupModelName != ""
+				if adoptGroupIdentity {
 					modelName = groupModelName
 					modelForWrite.Model = groupModelName
 					modelForWrite.ModelDisplayName = groupDisplayName
+					modelRenamesMu.Lock()
+					generatedModelRenames[model.Model] = groupModelName
+					modelRenamesMu.Unlock()
 				}
 
 				modelDirPath, compDirPath, genErr := createVersionedDirectoryForModelAndComp(version, modelName, path)
@@ -1092,7 +1107,10 @@ func InvokeGenerationFromSheetWithOptions(wg *sync.WaitGroup, path string, model
 					if comp.Model != nil && comp.Model.Metadata != nil && comp.Model.Metadata.AdditionalProperties != nil {
 						modelDef.Metadata.AdditionalProperties["source_uri"] = comp.Model.Metadata.AdditionalProperties["source_uri"]
 					}
-					candidateModelDef := withGeneratedModelIdentity(*modelDef, comp.Model)
+					candidateModelDef := *modelDef
+					if adoptGroupIdentity {
+						candidateModelDef = withGeneratedModelIdentity(*modelDef, comp.Model)
+					}
 					comp.Model = meshmodel.ModelDefinitionToV1beta2(candidateModelDef)
 
 					AssignDefaultsForCompDefs(&comp, &candidateModelDef)
@@ -1170,6 +1188,7 @@ func InvokeGenerationFromSheetWithOptions(wg *sync.WaitGroup, path string, model
 			}
 		}()
 
+		relationshipCSVHelper.ModelRenames = generatedModelRenames
 		ProcessRelationships(relationshipCSVHelper, relationshipUpdateChan, path)
 		close(relationshipUpdateChan)
 		wgForRelationshipUpdates.Wait()
