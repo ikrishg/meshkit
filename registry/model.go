@@ -1047,20 +1047,25 @@ func InvokeGenerationFromSheetWithOptions(wg *sync.WaitGroup, path string, model
 
 				Log.Debug(fmt.Sprintf("Model %s: Generated %d components, creating directories", model.Model, lengthOfComps))
 
+				// Write the registry model under the generated group identity
+				// when it consistently matches the CSV group. Keep model
+				// itself unchanged: it keys the spreadsheet update below,
+				// which looks components up by the sheet's model name.
+				modelForWrite := model
+				modelName := model.Model
 				if groupModelName, groupDisplayName := generatedGroupModelIdentity(comps, model.Group); groupModelName != "" {
-					model.Model = groupModelName
-					if strings.TrimSpace(model.ModelDisplayName) == "" {
-						model.ModelDisplayName = groupDisplayName
-					}
+					modelName = groupModelName
+					modelForWrite.Model = groupModelName
+					modelForWrite.ModelDisplayName = groupDisplayName
 				}
 
-				modelDirPath, compDirPath, genErr := createVersionedDirectoryForModelAndComp(version, model.Model, path)
+				modelDirPath, compDirPath, genErr := createVersionedDirectoryForModelAndComp(version, modelName, path)
 				if genErr != nil {
 					done <- ErrGenerateModel(genErr, model.Model)
 					return
 				}
 
-				modelDef, alreadyExist, genErr := writeModelDefToFileSystem(&model, version, modelDirPath)
+				modelDef, alreadyExist, genErr := writeModelDefToFileSystem(&modelForWrite, version, modelDirPath)
 				if genErr != nil {
 					done <- ErrGenerateModel(genErr, model.Model)
 					return
