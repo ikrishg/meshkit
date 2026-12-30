@@ -25,6 +25,18 @@ type RelationshipCSVHelper struct {
 	CSVPath              string
 	Relationships        []RelationshipCSV
 	UpdatedRelationships []RelationshipCSV
+	// ModelRenames maps an original CSV model name to the generated
+	// group model name it was written under during this generation run.
+	ModelRenames map[string]string
+}
+
+func (mrh *RelationshipCSVHelper) modelNameFor(relationshipModel string) string {
+	if mrh != nil {
+		if renamed, ok := mrh.ModelRenames[relationshipModel]; ok && renamed != "" {
+			return renamed
+		}
+	}
+	return relationshipModel
 }
 
 type RelationshipCSV struct {
@@ -121,10 +133,11 @@ func ProcessRelationships(relationshipCSVHelper *RelationshipCSVHelper, spreadsh
 		path = "../../meshery/models"
 	}
 	for _, relationship := range relationshipCSVHelper.Relationships {
+		modelName := relationshipCSVHelper.modelNameFor(relationship.Model)
 		var versions []string
 		if relationship.Version == "*" {
 
-			modelBasePath := filepath.Join(path, relationship.Model)
+			modelBasePath := filepath.Join(path, modelName)
 
 			dirs, err := os.ReadDir(modelBasePath)
 			if err != nil {
@@ -147,7 +160,7 @@ func ProcessRelationships(relationshipCSVHelper *RelationshipCSVHelper, spreadsh
 		}
 
 		for _, version := range versions {
-			if relationship.Model == "" {
+			if modelName == "" {
 				continue
 			}
 			// skip relationships that are not ready to be published
@@ -166,7 +179,7 @@ func ProcessRelationships(relationshipCSVHelper *RelationshipCSVHelper, spreadsh
 
 			rel.Version = "v1.0.0"
 			rel.Model = model.ModelReference{
-				Name:  relationship.Model,
+				Name:  modelName,
 				Model: model.Model{Version: version},
 			}
 
@@ -208,7 +221,7 @@ func ProcessRelationships(relationshipCSVHelper *RelationshipCSVHelper, spreadsh
 				filenameGenerated = true
 			}
 
-			fullPath, err := ConstructRelationshipPath(relationship.Model, version, rel.Version, path, relationship.Filename)
+			fullPath, err := ConstructRelationshipPath(modelName, version, rel.Version, path, relationship.Filename)
 			if err != nil {
 				Log.Error(err)
 				continue

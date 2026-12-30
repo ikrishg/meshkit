@@ -54,6 +54,34 @@ func isValidDNS1123Label(name string) bool {
 	return len(errs) == 0
 }
 
+// fallbackNamespaceForModel derives a DNS-1123 namespace from a model name.
+// Dotted CRD group names (for example "monitor.azure.com") are not valid
+// labels, so separators are folded to hyphens instead of falling back to
+// the shared "default" namespace. Empty results keep "default".
+func fallbackNamespaceForModel(name string) string {
+	var builder strings.Builder
+	lastHyphen := true
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		valid := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		switch {
+		case valid:
+			builder.WriteRune(r)
+			lastHyphen = false
+		case !lastHyphen:
+			builder.WriteByte('-')
+			lastHyphen = true
+		}
+	}
+	sanitized := strings.TrimSuffix(builder.String(), "-")
+	if len(sanitized) > 63 {
+		sanitized = strings.TrimRight(sanitized[:63], "-")
+	}
+	if !isValidDNS1123Label(sanitized) {
+		return "default"
+	}
+	return sanitized
+}
+
 // resolveNamespace safely extracts the namespace from comp.Configuration["namespace"].
 // If the configured namespace is valid under DNS-1123 label rules, it is returned.
 // Otherwise, it validates and returns the fallback namespace, or "default" if the fallback is invalid or empty.
